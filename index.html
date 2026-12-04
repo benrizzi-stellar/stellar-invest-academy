@@ -276,7 +276,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
     <div style="font-size:20px;font-weight:700;color:var(--n)" class="mb3">Parametres</div>
     <div style="display:flex;gap:3px;background:var(--ow);border:1px solid var(--bd);border-radius:var(--r);padding:3px;margin-bottom:16px;width:fit-content">
       <button class="seg-b on" onclick="showTab('blocs',this)">Blocs &amp; scripts</button>
-      <button class="seg-b" onclick="showTab('managers',this)">Managers</button>
+      <button class="seg-b" onclick="showTab('managers',this)">Equipes &amp; ecoute</button>
       <button class="seg-b" onclick="showTab('weights',this)">Ponderations</button>
       <button class="seg-b" onclick="showTab('objs',this)">Objections</button>
       <button class="seg-b" onclick="showTab('suggestions',this)">Suggestions</button><button class="seg-b" onclick="showTab('control',this)">Controle</button><button class="seg-b" onclick="showTab('kb',this)">Base IA</button>
@@ -1817,61 +1817,92 @@ async function addBloc(rdv,dim){var b=getBlocs();b[rdv][dim].push('Nouveau bloc'
 async function moveBloc(rdv,dim,i,dir){var b=getBlocs();var arr=b[rdv][dim];var j=i+dir;if(j<0||j>=arr.length)return;var tmp=arr[i];arr[i]=arr[j];arr[j]=tmp;await saveBlocs(b);renderBlocsEditor();}
 
 /*renderMgrSettings fixed*/
+var _stF={q:'',f:'tous'};
+function _stMgrs(){return _st.managers.filter(function(m){return !m.is_admin&&m.name!==ADMIN;}).sort(function(a,b){return a.name.localeCompare(b.name);});}
+function _stSw(on,attrs){
+  return '<span role="switch" '+attrs+' style="display:inline-block;width:30px;height:17px;border-radius:9px;cursor:pointer;position:relative;vertical-align:middle;background:'+(on?'var(--n)':'var(--bd)')+'">'
+    +'<span style="position:absolute;top:2px;left:'+(on?'15px':'2px')+';width:13px;height:13px;border-radius:50%;background:'+(on?'var(--g)':'#fff')+'"></span></span>';
+}
 function renderMgrSettings(){
-  if(!isAdmin()){document.getElementById('stab-managers').innerHTML='<div class="al al-warn">Acces reserve a l&#39;administrateur.</div>';return;}
-  // Ensure ADMIN exists in _st.managers (upsert silently)
-  var adminInDb=_st.managers.find(function(m){return m.name===ADMIN;});
-  if(!adminInDb){_sb.from('managers').upsert({name:ADMIN,team:[]},{onConflict:'name'});}
-  // Full list from Supabase, admin first
-  var allMgrs=_st.managers.slice().sort(function(a,b){if(a.name===ADMIN)return -1;if(b.name===ADMIN)return 1;return a.name.localeCompare(b.name);});
-  if(!allMgrs.find(function(m){return m.name===ADMIN;}))allMgrs.unshift({name:ADMIN,team:[]});
-  var html='<div class="g2" style="align-items:start;gap:12px"><div class="card"><div class="card-title">Managers &amp; equipes</div><div class="fs11 mu mb2">Cochez les conseillers a assigner a chaque manager.</div>';
-  html+=allMgrs.map(function(m){
-    var isA=m.name===ADMIN;
-    return '<div style="padding:12px 0;border-bottom:1px solid var(--bd)">'
-      +'<div class="flex ac gap2 mb2"><div class="mgr-dot" style="background:'+(isA?'var(--g)':'#2563EB')+'">'+m.name[0]+'</div>'
-      +'<strong class="f1">'+m.name+'</strong><span style="font-size:10px;color:var(--mu)">'+(isA?'Administrateur':'Manager')+'</span>'
-      +(!isA?'<label style="display:flex;align-items:center;gap:4px;font-size:11px;cursor:pointer;margin-right:6px"><input type="checkbox"'+(m.cons_id?' checked':'')+' style="width:12px;height:12px;margin:0;accent-color:var(--n)" data-mid="'+m.id+'" data-name="'+m.name+'" onchange="toggleMgrIsCons(this.dataset.mid,this.dataset.name,this.checked)">Aussi conseiller</label>'
-        +'<button class="btn btn-r btn-sm" data-name="'+m.name+'" onclick="removeMgr(this.dataset.name)">Supprimer</button>'
-        +(m.active===false
-          ?'<button class="btn btn-g btn-sm" data-name="'+m.name+'" onclick="toggleManagerActive(this.dataset.name,true)">Reactiver</button>'
-          :'<button class="btn btn-o btn-sm" data-name="'+m.name+'" onclick="toggleManagerActive(this.dataset.name,false)">Desactiver</button>')
-      :'')+'</div>'
-      +'<div class="fs11 mu mb1">Conseillers assignes :</div>'
-      +_st.conseillers.map(function(c){
-        var inT=m.team&&m.team.indexOf(c.id)>=0;
-        return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;margin:3px 0">'
-          +'<input type="checkbox"'+(inT?' checked':'')+' style="width:13px;height:13px;margin:0;accent-color:var(--n)"'
-          +' data-mgrname="'+m.name+'" data-cid="'+c.id+'"'
-          +' onchange="toggleTeamByName(this.dataset.mgrname,this.dataset.cid,this.checked)">'+c.name+'</label>';
-      }).join('')
-      +'</div>';
+  var root=document.getElementById('stab-managers');if(!root)return;
+  if(!isAdmin()){root.innerHTML='<div class="al al-warn">Acces reserve a l&#39;administrateur.</div>';return;}
+  var mgrs=_stMgrs();
+  var admins=_st.managers.filter(function(m){return m.is_admin||m.name===ADMIN;});
+  var teamOf=function(cid){return mgrs.filter(function(m){return(m.team||[]).indexOf(cid)>=0&&m.active!==false;});};
+  var h='';
+  // 1. Managers
+  h+='<div class="card mb3"><div class="flex jb ac mb2" style="flex-wrap:wrap;gap:8px"><div class="card-title" style="margin:0">1. Managers</div>'
+    +'<div class="flex gap1"><input type="text" id="mgr-new" placeholder="Prenom Nom du nouveau manager" style="width:230px;font-size:12px"><button class="btn btn-g btn-sm" onclick="addMgrSettings()">+ Ajouter</button></div></div>'
+    +'<div class="fs11 mu mb2">Un manager voit et evalue uniquement les conseillers de son equipe. &laquo; Ecoutable &raquo; : les conseillers en formation peuvent choisir ses RDV dans leur grille d&#39;ecoute, et il les note depuis son tableau de bord.</div>'
+    +'<table class="tbl"><thead><tr><th>Manager</th><th>Equipe</th><th>Ecoutable</th><th>Actif</th><th></th></tr></thead><tbody>';
+  h+=mgrs.map(function(m){
+    var off=m.active===false;
+    var hasFiche=_st.conseillers.some(function(c){return c.name.trim().toLowerCase()===m.name.trim().toLowerCase();});
+    return '<tr'+(off?' style="opacity:.5"':'')+'><td><div class="flex ac gap1"><div class="ava" style="width:26px;height:26px;font-size:10px">'+ini(m.name)+'</div><strong>'+_ecTxt(m.name)+'</strong>'
+      +(hasFiche?' <span class="fs10 mu">(a aussi une fiche conseiller)</span>':'')+'</div></td>'
+      +'<td class="fs12">'+teamCount(m)+' conseiller'+(teamCount(m)>1?'s':'')+'</td>'
+      +'<td>'+_stSw(m.observable===true,'data-mid="'+m.id+'" onclick="toggleObservableMgr(this.dataset.mid,'+(m.observable!==true)+')"')+'</td>'
+      +'<td>'+_stSw(!off,'data-name="'+_ecTxt(m.name)+'" onclick="toggleManagerActive(this.dataset.name,'+off+')"')+'</td>'
+      +'<td style="text-align:right"><button class="btn btn-r btn-sm" style="padding:3px 8px;font-size:10px" data-name="'+_ecTxt(m.name)+'" onclick="removeMgrConfirm(this.dataset.name)">Supprimer</button></td></tr>';
   }).join('');
-  html+='<div class="flex gap1 mt2"><input type="text" id="mgr-new" placeholder="Nom du manager" style="flex:1"><button class="btn btn-g btn-sm" onclick="addMgrSettings()">Ajouter</button></div></div>';
-  html+='<div class="card mb2"><div class="card-title">Seniors observables</div>'
-    +'<div class="fs11 mu mb2">Cochez les conseillers et managers que les juniors peuvent observer et analyser.</div>'
-    +'<div class="fs10 bold" style="color:var(--n);text-transform:uppercase;letter-spacing:1px;margin:8px 0 4px">Conseillers</div>'
-    +_st.conseillers.filter(function(c){return c.active!==false;}).map(function(c){
-      var isObs=c.observable===true;
-      return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;margin:4px 0">'
-        +'<input type="checkbox"'+(isObs?' checked':'')+' style="width:13px;height:13px;margin:0;accent-color:var(--n)"'
-        +' data-cid="'+c.id+'" onchange="toggleObservable(this.dataset.cid,this.checked)">'+c.name
-        +(isObs?' <span style="font-size:9px;background:var(--tb-bg);color:var(--tb);border-radius:3px;padding:1px 5px">Observable</span>':'')
-        +'</label>';
-    }).join('')
-    +'<div class="fs10 bold" style="color:var(--n);text-transform:uppercase;letter-spacing:1px;margin:12px 0 4px">Managers</div>'
-    +_st.managers.filter(function(m){return m.active!==false&&m.name!==ADMIN;}).map(function(m){
-      var isObs=m.observable===true;
-      return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;margin:4px 0">'
-        +'<input type="checkbox"'+(isObs?' checked':'')+' style="width:13px;height:13px;margin:0;accent-color:var(--n)"'
-        +' data-mid="'+m.id+'" onchange="toggleObservableMgr(this.dataset.mid,this.checked)">'+m.name
-        +' <span style="font-size:9px;background:var(--bon-bg);color:var(--bon);border-radius:3px;padding:1px 5px">Manager</span>'
-        +(isObs?' <span style="font-size:9px;background:var(--tb-bg);color:var(--tb);border-radius:3px;padding:1px 5px">Observable</span>':'')
-        +'</label>';
-    }).join('')
-    +'</div>';
-  html+='<div class="card"><div class="card-title">Niveaux de performance</div>'+[{lbl:'Elite',min:87,max:100,cls:'lv-elite'},{lbl:'Tres bon',min:75,max:86,cls:'lv-tb'},{lbl:'Bon',min:62,max:74,cls:'lv-bon'},{lbl:'Moyen',min:48,max:61,cls:'lv-moy'},{lbl:'Faible',min:30,max:47,cls:'lv-fai'},{lbl:'Critique',min:0,max:29,cls:'lv-crit'}].map(function(l){return'<div class="flex ac gap2 mb1"><span class="badge '+l.cls+'" style="min-width:60px;justify-content:center">'+l.lbl+'</span><div style="flex:1;height:4px;background:var(--bd);border-radius:2px;overflow:hidden"><div style="width:'+l.max+'%;height:100%;background:var(--g);border-radius:2px"></div></div><span class="fs11 mu">'+l.min+'-'+l.max+'</span></div>';}).join('')+'</div></div>';
-  document.getElementById('stab-managers').innerHTML=html;
+  h+='</tbody></table>';
+  if(admins.length)h+='<div class="fs11 mu mt2">Administrateurs (acces a tous les conseillers) : '+admins.map(function(a){return _ecTxt(a.name);}).join(', ')+'</div>';
+  h+='</div>';
+  // 2. Conseillers
+  var cons=_st.conseillers.filter(function(c){return c.active!==false;}).sort(function(a,b){return a.name.localeCompare(b.name);});
+  var nSans=cons.filter(function(c){return !teamOf(c.id).length;}).length;
+  var nForm=cons.filter(function(c){return c.statut==='formation';}).length;
+  var q=_stF.q.toLowerCase();
+  var rows=cons.filter(function(c){
+    if(q&&c.name.toLowerCase().indexOf(q)<0)return false;
+    if(_stF.f==='formation')return c.statut==='formation';
+    if(_stF.f==='sans')return !teamOf(c.id).length;
+    if(_stF.f==='ecoutable')return c.observable===true;
+    return true;
+  });
+  var fb=function(k,l){return'<button class="seg-b'+(_stF.f===k?' on':'')+'" data-f="'+k+'" onclick="_stF.f=this.dataset.f;renderMgrSettings()">'+l+'</button>';};
+  h+='<div class="card mb3"><div class="card-title">2. Conseillers et rattachement</div>'
+    +'<div class="fs11 mu mb2">Cliquez sur un manager pour rattacher ou detacher le conseiller (plusieurs managers possibles). Vert = rattache.</div>'
+    +'<div class="flex ac gap2 mb2" style="flex-wrap:wrap"><input type="text" id="st-q" placeholder="Rechercher..." value="'+_ecTxt(_stF.q)+'" style="width:200px;font-size:12px" oninput="_stF.q=this.value;renderMgrSettings();var i=document.getElementById(\'st-q\');i.focus();i.setSelectionRange(i.value.length,i.value.length)">'
+    +'<div style="display:flex;gap:3px;background:var(--ow);border:1px solid var(--bd);border-radius:var(--r);padding:3px">'
+    +fb('tous','Tous ('+cons.length+')')+fb('formation','En formation ('+nForm+')')+fb('sans','Sans manager ('+nSans+')')+fb('ecoutable','Ecoutables')+'</div></div>'
+    +'<table class="tbl"><thead><tr><th>Conseiller</th><th>Statut</th><th>Managers</th><th>Ecoutable</th></tr></thead><tbody>';
+  h+=rows.map(function(c){
+    var st=c.statut==='formation'?'<span class="badge lv-moy">En formation</span>':'<span class="fs11 mu">Actif</span>';
+    var chips=mgrs.filter(function(m){return m.active!==false;}).map(function(m){
+      var inT=(m.team||[]).indexOf(c.id)>=0;
+      return '<span data-mgr="'+_ecTxt(m.name)+'" data-cid="'+c.id+'" data-on="'+(inT?1:0)+'" onclick="stChip(this)" style="display:inline-block;cursor:pointer;font-size:10px;padding:2px 8px;margin:2px 3px 2px 0;border-radius:10px;border:1px solid '+(inT?'var(--n)':'var(--bd)')+';background:'+(inT?'var(--g)':'transparent')+';color:'+(inT?'var(--n)':'var(--mu)')+';font-weight:'+(inT?'700':'400')+'">'+_ecTxt(m.name.split(' ')[0])+'</span>';
+    }).join('');
+    var warn=teamOf(c.id).length?'':' <span class="fs10" style="color:#B42318;font-weight:700">sans manager</span>';
+    return '<tr><td><span class="bold" style="cursor:pointer" data-cid="'+c.id+'" onclick="openFiche(this.dataset.cid)">'+_ecTxt(c.name)+'</span>'+warn+'</td><td>'+st+'</td><td>'+chips+'</td>'
+      +'<td>'+(c.statut==='formation'?'<span class="fs10 mu">-</span>':_stSw(c.observable===true,'data-cid="'+c.id+'" onclick="toggleObservable(this.dataset.cid,'+(c.observable!==true)+')"'))+'</td></tr>';
+  }).join('')||'<tr><td colspan="4" class="mu" style="text-align:center;padding:16px">Aucun conseiller.</td></tr>';
+  h+='</tbody></table></div>';
+  // 3. Suivi des ecoutes
+  var form=cons.filter(function(c){return c.statut==='formation';});
+  h+='<div class="card mb3"><div class="card-title">3. Suivi des ecoutes (conseillers en formation)</div>'
+    +'<div class="fs11 mu mb2">Chaque grille d&#39;ecoute doit etre notee par le senior ou le manager ecoute. Les grilles en attente apparaissent sur son tableau de bord.</div>'
+    +'<table class="tbl"><thead><tr><th>Conseiller</th><th>Grilles</th><th>Notees</th><th>En attente chez</th><th>Derniere note</th></tr></thead><tbody>';
+  h+=form.map(function(c){
+    var an=(_st.analyses||[]).filter(function(a){return a.junior_id===c.id&&ecouteIsV2(a);}).sort(function(x,y){return(y.rdv_date||'').localeCompare(x.rdv_date||'');});
+    var notees=an.filter(function(a){return ecouteTotals(a);});
+    var att={};an.filter(function(a){return !ecouteTotals(a);}).forEach(function(a){var n=seniorName(a.senior_id).replace(' (manager)','');att[n]=(att[n]||0)+1;});
+    var attH=Object.keys(att).map(function(n){return'<span class="badge" style="background:var(--g);color:var(--n);margin-right:3px">'+_ecTxt(n)+' ('+att[n]+')</span>';}).join('')||'<span class="fs11 mu">-</span>';
+    var last=notees[0],lastH='<span class="fs11 mu">-</span>';
+    if(last){var t=ecouteTotals(last),s=ecouteStatut(t);lastH='<strong>'+t.total+'/36</strong> <span class="fs10 mu">'+ecouteRdvLbl(last)+' du '+fd(last.rdv_date)+'</span>'+(s?' <span class="badge" style="background:'+s.bg+';color:'+s.c+'">'+s.l+'</span>':'');}
+    return '<tr><td><span class="bold" style="cursor:pointer" data-cid="'+c.id+'" onclick="openFiche(this.dataset.cid)">'+_ecTxt(c.name)+'</span></td><td>'+an.length+'</td><td>'+notees.length+'</td><td>'+attH+'</td><td>'+lastH+'</td></tr>';
+  }).join('')||'<tr><td colspan="5" class="mu" style="text-align:center;padding:16px">Aucun conseiller en formation.</td></tr>';
+  h+='</tbody></table></div>';
+  root.innerHTML=h;
+}
+function teamCount(m){return(m.team||[]).filter(function(id){return _st.conseillers.some(function(c){return c.id===id&&c.active!==false;});}).length;}
+async function stChip(el){
+  el.style.opacity='.4';
+  await toggleTeamByName(el.dataset.mgr,el.dataset.cid,el.dataset.on!=='1');
+  renderMgrSettings();
+}
+function removeMgrConfirm(name){
+  confirmAction('Supprimer le manager <strong>'+_ecTxt(name)+'</strong> ?<br><br>Ses conseillers ne sont pas supprimes, seulement detaches. Pour le mettre en pause sans rien perdre, utilisez plutot le bouton Actif.',function(){removeMgr(name);});
 }
 function toggleTeam(mi,cid,checked){
   // Legacy - redirects to new function
@@ -1931,6 +1962,7 @@ function renderWeightsEditor(){
   var rl={phoning:'Phoning',d0:'D0',d1scpi:'D1 SCPI',d1asset:'D1 Asset',d1pe:'D1 PE',d2:'D2'};
   var html='<div class="g2">'+Object.keys(getWeights()).map(function(rdv){var w=getWeights()[rdv];
     return '<div class="card"><strong>'+rl[rdv]+'</strong>'+[{k:'tech',lbl:'Technique',c:'#2563EB'},{k:'com',lbl:'Commercial',c:'#1B7A4A'},{k:'pro',lbl:'Pro.',c:'#7C3AED'}].map(function(x){return'<div style="display:grid;grid-template-columns:110px 1fr 40px;align-items:center;gap:8px;margin:8px 0"><span class="fs11" style="color:'+x.c+';font-weight:600">'+x.lbl+'</span><input type="range" min="5" max="80" step="5" value="'+w[x.k]+'" data-rdv="'+rdv+'" data-k="'+x.k+'" oninput="updateW(this.dataset.rdv,this.dataset.k,parseInt(this.value));this.nextSibling.textContent=this.value+\'%\'"><span class="fs11 bold" style="text-align:right">'+w[x.k]+'%</span></div>';}).join('')+'</div>';}).join('')+'</div>';
+  html+='<div class="card mt3"><div class="card-title">Niveaux de performance</div>'+[{lbl:'Elite',min:87,max:100,cls:'lv-elite'},{lbl:'Tres bon',min:75,max:86,cls:'lv-tb'},{lbl:'Bon',min:62,max:74,cls:'lv-bon'},{lbl:'Moyen',min:48,max:61,cls:'lv-moy'},{lbl:'Faible',min:30,max:47,cls:'lv-fai'},{lbl:'Critique',min:0,max:29,cls:'lv-crit'}].map(function(l){return'<div class="flex ac gap2 mb1"><span class="badge '+l.cls+'" style="min-width:60px;justify-content:center">'+l.lbl+'</span><div style="flex:1;height:4px;background:var(--bd);border-radius:2px;overflow:hidden"><div style="width:'+l.max+'%;height:100%;background:var(--g);border-radius:2px"></div></div><span class="fs11 mu">'+l.min+'-'+l.max+'</span></div>';}).join('')+'</div>';
   document.getElementById('stab-weights').innerHTML=html;
 }
 function updateW(rdv,k,v){var w=getWeights();w[rdv][k]=v;saveWeights(w);}
